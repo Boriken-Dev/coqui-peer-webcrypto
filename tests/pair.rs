@@ -13,8 +13,8 @@ use coqui_peer::pair::{
 };
 use coqui_peer::{Established, Handshake, InvitationOptions, Method, ReadTimeout};
 use coqui_peer_webcrypto::{
-    Error, Identity, MessageTransport, PairingMethod, PairingSession, Trust, TrustStore, WebCrypto,
-    random,
+    Error, Identity, MessageTransport, PairDial, PairingMethod, PairingSession, Trust, TrustStore,
+    WebCrypto, random,
 };
 use support::{exchange, run};
 
@@ -454,4 +454,80 @@ fn the_methods_refuse_each_others_gaps() {
         listening.respond(None).unwrap(),
     );
     assert!(matches!(exchange(&mut a, &mut b), Err(Error::Untrusted)));
+}
+
+#[test]
+fn a_host_drives_the_responder_a_step_at_a_time_with_every_record_sealed() {
+    let world = world();
+    let (joiner, inviter) = (Identity::generate().unwrap(), Identity::generate().unwrap());
+    let invitation = world
+        .store
+        .invite(&random(), InvitationOptions::default(), "tablet")
+        .unwrap();
+    let (near, far) = pairing_run(
+        &PairingMethod::builder()
+            .identity(joiner.clone())
+            .responders(Trust::pinned([inviter.peer_id()]))
+            .build()
+            .unwrap(),
+        &PairingMethod::builder()
+            .identity(inviter.clone())
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    let (mut a, mut b) = pipes();
+    let joining = thread::spawn(move || {
+        near.session
+            .join(
+                Pairing::invitation(inviter.peer_id(), invitation.secret),
+                &mut a,
+            )
+            .and_then(PairDial::finish)
+    });
+
+    let mut responder = far
+        .session
+        .responder(&world.store, &world.desk, None)
+        .unwrap();
+    assert!(responder.deadline().is_none());
+    let mut sent = Vec::new();
+    while !responder.is_complete() {
+        while let Some(record) = responder.transmit().unwrap() {
+            sent.push(record.clone());
+            b.send(&record).unwrap();
+        }
+        if responder.is_complete() {
+            break;
+        }
+        assert!(
+            responder.awaiting().is_none(),
+            "an invitation waits for nobody"
+        );
+        responder.receive(&b.recv().unwrap()).unwrap();
+    }
+    while let Some(record) = responder.transmit().unwrap() {
+        sent.push(record.clone());
+        b.send(&record).unwrap();
+    }
+    let close = responder.close().unwrap();
+    b.send(&close).unwrap();
+    assert!(matches!(responder.close(), Err(Error::Closed)));
+    let paired = responder.finish().unwrap();
+    assert_eq!(paired.peer.id(), joiner.peer_id());
+    assert_eq!(paired.mode, Mode::Invitation);
+    assert!(world.store.is_accepted(&joiner.peer_id()));
+    assert!(sent.iter().all(|record| record.len() > 16));
+    joining.join().unwrap().unwrap();
+}
+
+#[test]
+fn a_record_that_is_not_sealed_ends_the_driven_exchange() {
+    let world = world();
+    let (joiner, inviter) = (Identity::generate().unwrap(), Identity::generate().unwrap());
+    let (_near, far) = strangers(&joiner, &inviter);
+    let mut responder = far.responder(&world.store, &world.desk, None).unwrap();
+    assert!(responder.receive(b"a plain pairing message").is_err());
+    assert!(!responder.is_complete());
+    assert!(responder.finish().is_err());
 }
