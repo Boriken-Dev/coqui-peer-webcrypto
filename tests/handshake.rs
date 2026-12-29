@@ -7,6 +7,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc;
 use std::thread;
 
+use coqui_peer::storage::Memory;
 use coqui_peer::{
     DriveError, Handshake, MessageTransport, Method, RotationOptions, drive_messages, drive_stream,
 };
@@ -139,8 +140,7 @@ fn an_empty_pin_set_admits_nobody_and_a_pin_of_another_digest_matches_nothing() 
 
 #[test]
 fn a_store_applies_acceptance_and_revocation_at_the_next_handshake() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = TrustStore::open(dir.path()).unwrap();
+    let store = TrustStore::open(Memory::default());
     let (client, server) = (Identity::generate().unwrap(), Identity::generate().unwrap());
     let dialing = WebCrypto::builder()
         .identity(client.clone())
@@ -156,7 +156,7 @@ fn a_store_applies_acceptance_and_revocation_at_the_next_handshake() {
     assert!(matches!(run(&dialing, &listening), Err(Error::Untrusted)));
     store.accept(&client.peer_id()).unwrap();
     let (live, _) = run(&dialing, &listening).unwrap();
-    assert!(store.remove(&client.peer_id()).unwrap());
+    assert_eq!(store.remove(&client.peer_id()).unwrap(), [client.peer_id()]);
     assert!(matches!(run(&dialing, &listening), Err(Error::Untrusted)));
     // A session already running is its host's to close: this stays usable.
     drop(live);
@@ -164,8 +164,7 @@ fn a_store_applies_acceptance_and_revocation_at_the_next_handshake() {
 
 #[test]
 fn a_proven_stranger_waits_with_its_source_and_a_failed_proof_records_nothing() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = TrustStore::open(dir.path()).unwrap();
+    let store = TrustStore::open(Memory::default());
     let (client, server) = (Identity::generate().unwrap(), Identity::generate().unwrap());
     let dialing = WebCrypto::builder()
         .identity(client.clone())
@@ -209,8 +208,7 @@ fn a_proven_stranger_waits_with_its_source_and_a_failed_proof_records_nothing() 
 
 #[test]
 fn an_initiator_trusting_a_store_queues_nobody() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = TrustStore::open(dir.path()).unwrap();
+    let store = TrustStore::open(Memory::default());
     let (client, server) = (Identity::generate().unwrap(), Identity::generate().unwrap());
     let dialing = WebCrypto::builder()
         .identity(client.clone())
@@ -230,8 +228,7 @@ fn an_initiator_trusting_a_store_queues_nobody() {
 
 #[test]
 fn a_store_refuses_another_methods_key_under_the_same_id() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = TrustStore::open(dir.path()).unwrap();
+    let store = TrustStore::open(Memory::default());
     let (client, server) = (Identity::generate().unwrap(), Identity::generate().unwrap());
     let mut foreign = client.key_material();
     foreign.method = "tls".to_owned();
@@ -251,9 +248,8 @@ fn a_store_refuses_another_methods_key_under_the_same_id() {
 
 #[test]
 fn a_proven_successor_is_promoted_and_the_old_key_retires() {
-    let dir = tempfile::tempdir().unwrap();
     let store = TrustStore::builder()
-        .state_dir(dir.path())
+        .storage(Memory::default())
         .rotation({
             let mut value = RotationOptions::default();
             value.retire_after = core::time::Duration::ZERO;
@@ -293,9 +289,8 @@ fn a_proven_successor_is_promoted_and_the_old_key_retires() {
 
 #[test]
 fn a_successor_needing_approval_is_refused_but_recorded_as_proven() {
-    let dir = tempfile::tempdir().unwrap();
     let store = TrustStore::builder()
-        .state_dir(dir.path())
+        .storage(Memory::default())
         .rotation({
             let mut value = RotationOptions::default();
             value.require_approval = true;

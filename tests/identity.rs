@@ -1,4 +1,4 @@
-//! Keys: their text form, files and refusals.
+//! Keys: their text form and refusals.
 
 use coqui_peer_webcrypto::{Error, Identity};
 
@@ -46,48 +46,4 @@ fn what_is_not_a_p256_pkcs8_key_is_refused_without_quoting_it() {
         Identity::from_pkcs8_der(b"nonsense"),
         Err(Error::Key)
     ));
-}
-
-#[test]
-fn a_new_file_is_written_and_never_replaced() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("nested/identity.pem");
-    assert!(Identity::read(&path).unwrap().is_none());
-    let identity = Identity::generate().unwrap();
-    identity.write_new(&path).unwrap();
-    assert_eq!(
-        Identity::read(&path).unwrap().unwrap().peer_id(),
-        identity.peer_id()
-    );
-    let other = Identity::generate().unwrap();
-    assert!(matches!(
-        other.write_new(&path),
-        Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::AlreadyExists
-    ));
-    assert_eq!(
-        Identity::open_or_create(&path).unwrap().peer_id(),
-        identity.peer_id()
-    );
-}
-
-#[test]
-fn open_or_create_creates_once() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("identity.pem");
-    let created = Identity::open_or_create(&path).unwrap();
-    assert_eq!(
-        Identity::open_or_create(&path).unwrap().peer_id(),
-        created.peer_id()
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn the_file_is_only_its_owners() {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("identity.pem");
-    Identity::generate().unwrap().write_new(&path).unwrap();
-    let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o600);
 }

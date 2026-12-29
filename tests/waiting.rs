@@ -6,6 +6,7 @@ mod support;
 
 use core::time::Duration;
 
+use coqui_peer::storage::Memory;
 use coqui_peer::{Method, TrustStoreBuilder};
 use coqui_peer_webcrypto::{Identity, Trust, TrustStore, WebCrypto};
 use support::exchange;
@@ -14,12 +15,10 @@ struct Server {
     identity: Identity,
     method: WebCrypto,
     store: TrustStore,
-    _dir: tempfile::TempDir,
 }
 
 fn server(configure: impl FnOnce(TrustStoreBuilder) -> TrustStoreBuilder) -> Server {
-    let dir = tempfile::tempdir().unwrap();
-    let store = configure(TrustStore::builder().state_dir(dir.path()))
+    let store = configure(TrustStore::builder().storage(Memory::default()))
         .build()
         .unwrap();
     let identity = Identity::generate().unwrap();
@@ -32,7 +31,6 @@ fn server(configure: impl FnOnce(TrustStoreBuilder) -> TrustStoreBuilder) -> Ser
         identity,
         method,
         store,
-        _dir: dir,
     }
 }
 
